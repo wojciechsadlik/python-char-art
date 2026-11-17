@@ -52,7 +52,7 @@ def test_converter_parallel(
         img_paths: list[str],
         converter: ImgConverter,
         params: Params) -> list[float]:
-    with Pool(cpu_count()) as p:
+    with Pool(cpu_count() - 1) as p:
         sim_scores = p.starmap(
             test_img,
             zip(img_paths, repeat(converter), repeat(params))
@@ -60,14 +60,29 @@ def test_converter_parallel(
     return sim_scores
 
 
+def test_converter(
+        img_paths: list[str],
+        converter: ImgConverter,
+        params: Params) -> list[float]:
+    sim_scores = map(
+        lambda img_path: test_img(img_path, converter, params),
+        img_paths
+    )
+    return list(sim_scores)
+
+
 def test_loop(img_paths: list[str],
               make_converter: Callable[[Params], ImgConverter],
-              params_space: list[Params]
+              params_space: list[Params],
+              parallel: bool = True
               ) -> list[list[float]]:
     similarity_scores = []
     for params in params_space:
         converter = make_converter(params)
-        results = test_converter_parallel(img_paths, converter, params)
+        if parallel:
+            results = test_converter_parallel(img_paths, converter, params)
+        else:
+            results = test_converter(img_paths, converter, params)
 
         print(f"Min: {min(results):.4f} | Max: {max(results):.4f} | "
               f"Mean: {np.mean(results):.4f} | Std: {np.std(results):.4f}")

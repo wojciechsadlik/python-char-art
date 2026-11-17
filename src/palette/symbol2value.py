@@ -114,16 +114,13 @@ def normalize_values(colors: list[np.ndarray]):
     ]
 
 
-def make_symbol2value_map(
+def _render_symbol_images(
         symbols,
         font,
-        val_width,
-        val_height,
         bg_color=(0, 0, 0),
         fg_color=(255, 255, 255),
         grayscale=True,
-        normalize=False) -> dict[str, np.ndarray]:
-
+        blur_radius: float = 2.0):
     width, height = 0, 0
     for sym in symbols:
         sym = strip_ansi_codes(sym)
@@ -155,10 +152,35 @@ def make_symbol2value_map(
             fill=sym_info["fg_color"],
             anchor='mm')
 
-        img = img.filter(ImageFilter.GaussianBlur(radius=2))
+        if blur_radius:
+            img = img.filter(ImageFilter.GaussianBlur(radius=blur_radius))
 
         if grayscale:
             img = img.convert("L")
+        colors.append(img)
+
+    return colors
+
+
+def make_symbol2value_map(
+        symbols,
+        font,
+        val_width,
+        val_height,
+        bg_color=(0, 0, 0),
+        fg_color=(255, 255, 255),
+        grayscale=True,
+        normalize=False) -> dict[str, np.ndarray]:
+    images = _render_symbol_images(
+        symbols=symbols,
+        font=font,
+        bg_color=bg_color,
+        fg_color=fg_color,
+        grayscale=grayscale,
+        blur_radius=2.0)
+
+    colors = []
+    for img in images:
         res_img = img.resize((val_width, val_height), Image.Resampling.BOX)
         res_arr = np.array(res_img) / 255
         colors.append(res_arr)
@@ -167,6 +189,99 @@ def make_symbol2value_map(
         colors = normalize_values(colors)
 
     return {s: c for s, c in zip(symbols, colors)}
+
+
+def make_symbol2value_dataset(
+        symbols: list[str],
+        font,
+        val_width: int,
+        val_height: int,
+        bg_color=(0, 0, 0),
+        fg_color=(255, 255, 255),
+        grayscale=True,
+        normalize=False,
+        rotation_range: tuple[float, float] = (-10.0, 10.0),
+        shift_range: tuple[float, float] = (-0.5, 0.5),
+        scale_range: tuple[float, float] = (0.5, 1.5),
+        blur_range: tuple[float, float] = (0.0, 3.0),
+        brightness_range: tuple[float, float] = (0.9, 1.1),
+        noise_std_range: tuple[float, float] = (0.0, 0.02),
+        num_samples: int = 1,
+        random_seed: int | None = None
+) -> dict[str, list[np.ndarray]]:
+    if val_width <= 0 or val_height <= 0:
+        raise ValueError("val_width and val_height must be positive")
+    if num_samples < 1:
+        raise ValueError("num_samples must be at least 1")
+
+    if not symbols:
+        return {}
+
+    rng = np.random.default_rng(random_seed)
+
+    rendered = _render_symbol_images(
+        symbols=symbols,
+        font=font,
+        bg_color=bg_color,
+        fg_color=fg_color,
+        grayscale=grayscale,
+        blur_radius=0.0)
+
+    images = []
+    image_symbols = []
+    for symbol, source_image in zip(symbols, rendered):
+        width, height = source_image.size
+
+        for _ in range(num_samples):
+            rotation = float(rng.uniform(*rotation_range))
+            shift_x = float(rng.uniform(*shift_range))
+            shift_y = float(rng.uniform(*shift_range))
+            scale_x = float(rng.uniform(*scale_range))
+            scale_y = float(rng.uniform(*scale_range))
+            scaled_size = (
+                max(1, round(width * scale_x)),
+                max(1, round(height * scale_y)))
+            scaled_image = source_image.resize(
+                scaled_size, Image.Resampling.BICUBIC)
+            image = Image.new(source_image.mode, source_image.size)
+            image.paste(
+                scaled_image,
+                ((width - scaled_size[0]) // 2,
+                 (height - scaled_size[1]) // 2))
+            image = image.rotate(
+                rotation,
+                resample=Image.Resampling.BICUBIC,
+                expand=False)
+
+            shift = (shift_x * width, shift_y * height)
+            image = image.transform(
+                image.size,
+                Image.Transform.AFFINE,
+                (1, 0, -shift[0], 0, 1, -shift[1]),
+                resample=Image.Resampling.BICUBIC)
+            image = image.resize(
+                (val_width, val_height), Image.Resampling.BOX)
+            blur_radius = float(rng.uniform(*blur_range))
+            if blur_radius:
+                image = image.filter(
+                    ImageFilter.GaussianBlur(radius=blur_radius))
+            image_values = np.asarray(image, dtype=np.float32) / 255
+            image_values *= rng.uniform(*brightness_range)
+            noise_std = rng.uniform(*noise_std_range)
+            if noise_std:
+                image_values += rng.normal(
+                    0.0, noise_std, size=image_values.shape)
+            images.append(np.clip(image_values, 0, 1))
+            image_symbols.append(symbol)
+
+    if normalize:
+        images = normalize_values(images)
+
+    symbol2images = {symbol: [] for symbol in symbols}
+    for symbol, image in zip(image_symbols, images):
+        symbol2images[symbol].append(image)
+
+    return symbol2images
 
 
 def stream_width_aligned_permutations(symbols, font, skip_chance=0.0):
