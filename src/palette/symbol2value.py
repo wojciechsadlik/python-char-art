@@ -295,6 +295,7 @@ def stream_width_aligned_permutations(symbols, font, skip_chance=0.0):
     symbs = [s for s, _ in str_widths]
 
     yielded = set()
+    yielded.add(max_s)
 
     while str_widths:
         curr_str, curr_width = str_widths.pop()
@@ -307,6 +308,7 @@ def stream_width_aligned_permutations(symbols, font, skip_chance=0.0):
 
         if max_fit_idx == 0 and random.random() > skip_chance:
             yield curr_str
+            yielded.add(curr_str)
             continue
 
         for i in range(max_fit_idx):
